@@ -81,52 +81,52 @@ function teacher(mood: Mood): string {
 }
 
 export function buildCartoonSvg(s: CartoonStage): string {
-  let board = `<rect x="16" y="76" width="348" height="212" rx="14" fill="${CREAM}" stroke="${GOLD}" stroke-width="3"/>`;
-  let y = 106;
+  let board = `<rect x="16" y="72" width="348" height="250" rx="14" fill="${CREAM}" stroke="${GOLD}" stroke-width="3"/>`;
+  let y = 100;
   const hasPoints = !!(s.points && s.points.length);
   if (s.title) {
     const big = !hasPoints;
-    const tl = wrap(s.title, big ? 20 : 34);
-    tl.forEach((l, i) => (board += t(190, big ? 150 + i * 30 : y + i * 22, l, { size: big ? 24 : 17, fill: big ? INK : INK, weight: 700, anchor: "middle" })));
+    const tl = wrap(s.title, big ? 20 : 38);
+    tl.forEach((l, i) => (board += t(190, big ? 170 + i * 32 : y + i * 20, l, { size: big ? 25 : 16, fill: INK, weight: 700, anchor: "middle" })));
     if (!big) {
-      y += tl.length * 22 + 6;
-      board += `<line x1="40" y1="${y - 14}" x2="340" y2="${y - 14}" stroke="${GOLD}" stroke-width="2"/>`;
-      y += 10;
+      y += tl.length * 20 + 2;
+      board += `<line x1="40" y1="${y - 8}" x2="340" y2="${y - 8}" stroke="${GOLD}" stroke-width="2"/>`;
+      y += 22;
     }
   }
   const pts = s.points || [];
   const y0 = y;
   let chosen = "";
-  for (const size of [14, 13, 12, 11]) {
-    const lh = size + 4;
+  for (const size of [14, 13, 12]) {
+    const lh = size + 3;
     let yy = y0;
     let part = "";
     pts.forEach((p, i) => {
       const isNew = s.newFrom !== undefined && i >= s.newFrom;
-      const ls = wrap(p, Math.floor(286 / (size * 0.55)));
-      const h = ls.length * lh + 6;
-      if (isNew) part += `<rect x="26" y="${yy - size - 3}" width="328" height="${h + 2}" rx="8" fill="#FFF0B8"/>`;
+      const ls = wrap(p, Math.floor(296 / (size * 0.52)));
+      const h = ls.length * lh + 5;
+      if (isNew) part += `<rect x="24" y="${yy - size - 3}" width="332" height="${h + 2}" rx="8" fill="#FFF0B8"/>`;
       if (s.recap) {
-        part += `<circle cx="44" cy="${yy - 4}" r="9" fill="${GREEN}"/><path d="M39 ${yy - 4} L43 ${yy} L50 ${yy - 9}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+        part += `<circle cx="38" cy="${yy - 4}" r="9" fill="${GREEN}"/><path d="M33 ${yy - 4} L37 ${yy} L44 ${yy - 9}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
       } else {
-        part += `<circle cx="42" cy="${yy - 4}" r="5" fill="${isNew ? RED : GOLD}"/>`;
+        part += `<circle cx="38" cy="${yy - 4}" r="4.5" fill="${isNew ? RED : GOLD}"/>`;
       }
-      ls.forEach((l, j) => (part += t(60, yy + j * lh, l, { size, weight: isNew ? 700 : 400 })));
-      yy += h + 5;
+      ls.forEach((l, j) => (part += t(s.recap ? 54 : 52, yy + j * lh, l, { size, weight: isNew ? 700 : 400 })));
+      yy += h + 3;
     });
     chosen = part;
-    if (yy <= 280) break;
+    if (yy <= 316) break;
   }
   board += chosen;
 
   // speech bubble
-  const sl = wrap(s.say, 28);
-  let bubble = `<polygon points="131,340 111,350 131,360" fill="#FFFFFF" stroke="${GOLD}" stroke-width="2"/>` +
-    `<rect x="128" y="302" width="238" height="124" rx="18" fill="#FFFFFF" stroke="${GOLD}" stroke-width="2.5"/>` +
-    `<polygon points="130,341 114,350 130,359" fill="#FFFFFF"/>`;
+  const sl = wrap(s.say, 32);
+  let bubble = `<rect x="98" y="328" width="268" height="104" rx="18" fill="#FFFFFF" stroke="${GOLD}" stroke-width="2.5"/>` +
+    `<polygon points="99,346 85,354 99,362" fill="#FFFFFF" stroke="${GOLD}" stroke-width="2"/>` +
+    `<polygon points="101,347 90,354 101,361" fill="#FFFFFF"/>`;
   const bs = sl.length > 5 ? 12 : 13.5;
-  const startY = 302 + 62 - (sl.length * (bs + 4)) / 2 + bs - 2;
-  sl.forEach((l, i) => (bubble += t(247, startY + i * (bs + 4), l, { size: bs, anchor: "middle", weight: 600 })));
+  const startY = 328 + 52 - (sl.length * (bs + 4)) / 2 + bs - 2;
+  sl.forEach((l, i) => (bubble += t(232, startY + i * (bs + 4), l, { size: bs, anchor: "middle", weight: 600 })));
 
   return (
     `<svg width="380" height="460" viewBox="0 0 380 460" xmlns="http://www.w3.org/2000/svg">` +
@@ -134,9 +134,9 @@ export function buildCartoonSvg(s: CartoonStage): string {
     t(190, 48, s.label, { size: s.label.length > 24 ? 17 : 22, fill: GOLD, weight: 700, anchor: "middle" }) +
     `<line x1="60" y1="64" x2="320" y2="64" stroke="${LINE}" stroke-width="1.5"/>` +
     board +
-    `<g transform="translate(14,298) scale(0.85)">${teacher(s.mood)}</g>` +
+    `<g transform="translate(10,330) scale(0.62)">${teacher(s.mood)}</g>` +
     bubble +
-    t(190, 448, "Faith and Focus Academy", { size: 10, fill: MUTED, anchor: "middle" }) +
+    t(190, 452, "Faith and Focus Academy", { size: 10, fill: MUTED, anchor: "middle" }) +
     `</svg>`
   );
 }
