@@ -4,7 +4,7 @@ import PelvisStageSvg from "./PelvisStageSvg";
 import type { PelvisStage } from "./PelvisStageSvg";
 import AcuteScrotumVideo from "./AcuteScrotumVideo";
 import UpperLimbVideos from "./UpperLimbVideos";
-import CartoonDemoVideo from "./CartoonDemoVideo";
+import OrthoRevisionVideos from "./OrthoRevisionVideos";
 
 const STAGES: PelvisStage[] = [
   {
@@ -108,7 +108,7 @@ export default function PelvisVideo() {
 
       <UpperLimbVideos />
 
-      <CartoonDemoVideo />
+      <OrthoRevisionVideos />
     </>
   );
 }
