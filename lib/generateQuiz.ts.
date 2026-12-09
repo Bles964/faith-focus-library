@@ -1,0 +1,110 @@
+// Save as: lib/generateQuiz.ts   (new file)
+// Splits a PDF's text into small parts, sends them one at a time to
+// /api/extract-quiz, retries network drops ("Load failed"), and merges the result.
+
+export type QuizQuestion = {
+  question: string;
+  options: string[];
+  answer: number;
+  explanation: string;
+};
+
+export type QuizResult = {
+  questions: QuizQuestion[];
+  failedParts: number[]; // 1-based part numbers that never worked
+  totalParts: number;
+  stoppedByQuota: boolean;
+};
+
+const PART_CHARS = 10000;
+const OVERLAP_CHARS = 800; // catches questions cut at a part boundary
+const KEY_CHARS = 8000;
+const RETRIES = 3; // per part
+const REQUEST_TIMEOUT_MS = 65000;
+
+function splitText(text: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + PART_CHARS, text.length);
+    if (end < text.length) {
+      // end on a line break near the limit so a question is not cut mid-sentence
+      const nl = text.lastIndexOf("\n", end);
+      if (nl > start + PART_CHARS * 0.6) end = nl;
+    }
+    parts.push(text.slice(start, end));
+    if (end >= text.length) break;
+    start = Math.max(end - OVERLAP_CHARS, start + 1);
+  }
+  return parts;
+}
+
+function normalise(q: QuizQuestion) {
+  return q.question.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 120);
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function sendPart(text: string, keyText: string) {
+  const res = await fetch("/api/extract-quiz", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, keyText }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  return res.json(); // leading blank spaces from the server are ignored
+}
+
+export async function generateQuiz(
+  fullText: string,
+  onProgress?: (message: string) => void
+): Promise<QuizResult> {
+  const parts = splitText(fullText);
+  const keyText = fullText.slice(-KEY_CHARS);
+  const all: QuizQuestion[] = [];
+  const seen = new Set<string>();
+  const failedParts: number[] = [];
+  let stoppedByQuota = false;
+
+  for (let i = 0; i < parts.length; i++) {
+    onProgress?.(`Reading part ${i + 1} of ${parts.length}...`);
+    let done = false;
+
+    for (let attempt = 1; attempt <= RETRIES && !done; attempt++) {
+      try {
+        const data = await sendPart(parts[i], keyText);
+        if (Array.isArray(data?.questions)) {
+          for (const q of data.questions as QuizQuestion[]) {
+            const key = normalise(q);
+            if (!seen.has(key)) {
+              seen.add(key);
+              all.push(q);
+            }
+          }
+          done = true;
+        } else if (data?.quota) {
+          stoppedByQuota = true;
+          break;
+        } else if (attempt < RETRIES) {
+          onProgress?.(`Part ${i + 1} busy, trying again (${attempt}/${RETRIES - 1})...`);
+          await wait(2500 * attempt);
+        }
+      } catch {
+        // "Load failed", dropped signal, or timeout: wait, then try the same part again
+        if (attempt < RETRIES) {
+          onProgress?.(`Part ${i + 1}: connection dropped, trying again...`);
+          await wait(2500 * attempt);
+        }
+      }
+    }
+
+    if (stoppedByQuota) {
+      // remaining parts cannot succeed until the free limit resets
+      for (let j = i; j < parts.length; j++) failedParts.push(j + 1);
+      break;
+    }
+    if (!done) failedParts.push(i + 1); // keep going: one bad part must not block the rest
+  }
+
+  return { questions: all, failedParts, totalParts: parts.length, stoppedByQuota };
+}
