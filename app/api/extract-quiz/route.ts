@@ -3,19 +3,17 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 60;
 
-// Tried in order. The same fast model appears twice because "high demand" errors
-// are usually temporary and a second try a few seconds later often works.
+// Same fast model twice: "high demand" errors are usually temporary.
 const ATTEMPTS = [
   "gemini-flash-lite-latest",
   "gemini-flash-latest",
   "gemini-flash-lite-latest",
 ];
 
-const TOTAL_BUDGET_MS = 56000;
-const FIRST_TRY_MS = 30000;
-const LATER_TRY_MS = 22000;
-// The quiz page now sends the PDF in parts, so each request is small.
-const MAX_CHARS = 20000;
+const TOTAL_BUDGET_MS = 52000;
+const FIRST_TRY_MS = 25000;
+const LATER_TRY_MS = 18000;
+const MAX_CHARS = 12000; // the page sends parts of about 10,000 characters
 const MAX_KEY_CHARS = 8000;
 const MAX_QUESTIONS = 100;
 
@@ -47,33 +45,8 @@ function clean(parsed: any) {
   return out;
 }
 
-export async function POST(req: NextRequest) {
-  const started = Date.now();
-
-  let body: any;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-  }
-  const text = body?.text;
-  if (!text || typeof text !== "string") {
-    return NextResponse.json({ error: "Missing text" }, { status: 400 });
-  }
-  // Optional: the end of the document, which often holds a separate answer key
-  const keyText =
-    typeof body?.keyText === "string" && body.keyText.trim()
-      ? body.keyText.slice(-MAX_KEY_CHARS)
-      : "";
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return NextResponse.json({ error: "Server missing GEMINI_API_KEY" }, { status: 500 });
-  }
-
-  const section = text.length > MAX_CHARS ? text.slice(0, MAX_CHARS) : text;
-
-  const prompt = `The text below is one SECTION of a medical study guide. It may contain multiple-choice questions (MCQs) with options A to E. The answers may appear right after each question, or in a separate answer key${
+function buildPrompt(section: string, keyText: string) {
+  return `The text below is one SECTION of a medical study guide. It may contain multiple-choice questions (MCQs) with options A to E. The answers may appear right after each question, or in a separate answer key${
     keyText ? " (the end of the document is given after the section, in case the answer key is there)" : ""
   }.
 
@@ -103,7 +76,12 @@ ${keyText}
 """`
       : ""
   }`;
+}
 
+type Result = { questions: any[] } | { error: string; quota?: boolean };
+
+async function generate(prompt: string, apiKey: string): Promise<Result> {
+  const started = Date.now();
   const failures: string[] = [];
   const quotaModels = new Set<string>();
   let lastWasBusy = false;
@@ -111,15 +89,11 @@ ${keyText}
   for (let i = 0; i < ATTEMPTS.length; i++) {
     const model = ATTEMPTS[i];
 
-    // A model that already said "quota used up" will say it again, so don't waste a request on it
     if (quotaModels.has(model)) {
       failures.push(`${model}: skipped, quota used up`);
       continue;
     }
-
-    if (lastWasBusy && i > 0) {
-      await new Promise((r) => setTimeout(r, 2000));
-    }
+    if (lastWasBusy && i > 0) await new Promise((r) => setTimeout(r, 2000));
 
     const remaining = TOTAL_BUDGET_MS - (Date.now() - started);
     if (remaining < 6000) {
@@ -134,16 +108,10 @@ ${keyText}
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-goog-api-key": apiKey,
-          },
+          headers: { "Content-Type": "application/json", "X-goog-api-key": apiKey },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              maxOutputTokens: 8192,
-            },
+            generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192 },
           }),
           signal: AbortSignal.timeout(timeout),
         }
@@ -167,31 +135,73 @@ ${keyText}
         failures.push(`${model}: returned invalid JSON`);
         continue;
       }
-
       const questions = clean(parsed);
       if (questions === null) {
         failures.push(`${model}: unexpected response shape`);
         continue;
       }
-
-      return NextResponse.json({ questions });
+      return { questions };
     } catch (e: any) {
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       failures.push(`${model}: ${timedOut ? "timed out" : e?.message || "network error"}`);
     }
   }
 
+  const detail = failures.join(" | ").slice(0, 300);
   const quotaHit = failures.some((f) => f.includes("HTTP 429"));
-  return NextResponse.json(
-    {
-      error: quotaHit
-        ? "The question service has reached its free usage limit for now. Wait a few minutes and try again. (" +
-          failures.join(" | ").slice(0, 300) +
-          ")"
-        : "The question service is busy right now. Please try again in a minute. (" +
-          failures.join(" | ").slice(0, 300) +
-          ")",
+  return quotaHit
+    ? { error: `The question service has reached its free usage limit for now. Wait a few minutes and try again. (${detail})`, quota: true }
+    : { error: `The question service is busy right now. Please try again in a minute. (${detail})` };
+}
+
+export async function POST(req: NextRequest) {
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const text = body?.text;
+  if (!text || typeof text !== "string") {
+    return NextResponse.json({ error: "Missing text" }, { status: 400 });
+  }
+  const keyText =
+    typeof body?.keyText === "string" && body.keyText.trim() ? body.keyText.slice(-MAX_KEY_CHARS) : "";
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return NextResponse.json({ error: "Server missing GEMINI_API_KEY" }, { status: 500 });
+  }
+
+  const section = text.length > MAX_CHARS ? text.slice(0, MAX_CHARS) : text;
+  const prompt = buildPrompt(section, keyText);
+
+  // Stream a blank space every 5 seconds so mobile networks and Safari do not
+  // drop the connection while the AI is thinking. The JSON arrives at the end.
+  // Leading spaces are ignored by res.json(). Errors come back as {"error": ...}
+  // in the body, so always check data.error on the client.
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const ping = setInterval(() => {
+        try {
+          controller.enqueue(enc.encode(" "));
+        } catch {}
+      }, 5000);
+      try {
+        controller.enqueue(enc.encode(" "));
+        const result = await generate(prompt, apiKey);
+        controller.enqueue(enc.encode(JSON.stringify(result)));
+      } catch {
+        controller.enqueue(enc.encode(JSON.stringify({ error: "Unexpected server error. Please try again." })));
+      } finally {
+        clearInterval(ping);
+        controller.close();
+      }
     },
-    { status: quotaHit ? 429 : 503 }
-  );
+  });
+
+  return new Response(stream, {
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
+  });
 }
