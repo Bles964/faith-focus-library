@@ -234,11 +234,19 @@ export default function ReadPage() {
     try {
       const { data: doc, error: docErr } = await supabase
         .from("documents")
-        .select("title,file_path")
+        .select("title,file_path,kind,external_url")
         .eq("id", id)
         .single();
       if (docErr || !doc) throw new Error("Document not found");
       if (token !== loadTokenRef.current) return;
+
+      // External link entries (like Learning Radiology) go straight to the website
+      if (doc.kind === "link" && doc.external_url) {
+        logActivity("read", { path: "/read", docId: id, docTitle: doc.title });
+        window.location.replace(doc.external_url);
+        return;
+      }
+
       setTitle(doc.title);
       setFilePath(doc.file_path);
       setCurrentId(id);
